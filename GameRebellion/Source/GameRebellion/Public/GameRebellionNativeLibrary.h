@@ -7,7 +7,9 @@
 typedef int32_t (*gr_initialize_fn)(const GrConfig*);
 typedef int32_t (*gr_set_data_dir_fn)(const char*);
 typedef int32_t (*gr_set_device_info_fn)(const GrDeviceInfo*);
+typedef int32_t (*gr_set_identifiers_fn)(const char*, const char*, const char*, const char*);
 typedef int32_t (*gr_set_consent_fn)(int32_t);
+typedef int32_t (*gr_set_consent_policy_fn)(int32_t);
 typedef int32_t (*gr_track_level_completed_fn)(int32_t, int32_t, const char*, const char*);
 typedef int32_t (*gr_shutdown_fn)(const char*);
 typedef int32_t (*gr_get_state_fn)();
@@ -70,7 +72,11 @@ public:
 	static gr_initialize_fn Initialize;
 	static gr_set_data_dir_fn SetDataDir;
 	static gr_set_device_info_fn SetDeviceInfo;
+	// Null when running against a core older than the export -- always null-check.
+	static gr_set_identifiers_fn SetIdentifiers;
 	static gr_set_consent_fn SetConsent;
+	// Null when running against a core older than the export -- always null-check.
+	static gr_set_consent_policy_fn SetConsentPolicy;
 	static gr_track_level_completed_fn TrackLevelCompleted;
 	static gr_shutdown_fn Shutdown;
 	static gr_get_state_fn GetState;

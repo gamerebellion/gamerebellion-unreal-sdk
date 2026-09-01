@@ -17,6 +17,21 @@ enum class EGrEnvironment : uint8
 	Development = 2
 };
 
+UENUM(BlueprintType)
+enum class EGrConsent : uint8
+{
+	// Values MUST match the native C ABI (GR_CONSENT_*) and the Unity host's
+	// GameRebellion.Consent enum -- the subsystem passes the raw numeric value
+	// straight to gr_set_consent.
+
+	/** No signal from the game yet. Transmits unless bRequireConsent is set. */
+	Unknown = 0,
+	/** The player agreed. Everything transmits. */
+	Granted = 1,
+	/** The player declined. Analytics events are gated. */
+	Denied  = 2
+};
+
 UCLASS(Config=Game, DefaultConfig, meta=(DisplayName="GameRebellion"))
 class GAMEREBELLION_API UGameRebellionSettings : public UDeveloperSettings
 {
@@ -51,8 +66,34 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="GameRebellion")
 	bool bEnableCompression = false;
 
+	/** Initialize the SDK automatically when the game instance starts (requires ApiKey).
+	 *  Turn this off to gate initialization behind your own consent prompt and call
+	 *  InitSDK() yourself. This controls only WHEN the SDK initializes; session tracking
+	 *  is always on, because the native core has no usable mode without a live session. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="GameRebellion")
-	bool bAutoTrackSession = true;
+	bool bAutoInitialize = true;
+
+	/** Require explicit consent before anything is transmitted (opt-in model).
+	 *
+	 *  Off by default, which matches how AppsFlyer, Adjust and GameAnalytics all behave
+	 *  when a game sends no consent signal: events flow until the player explicitly
+	 *  declines via SetConsentState(Denied).
+	 *
+	 *  Turn it on for an opt-in model -- typically EU/GDPR builds. Events are then
+	 *  withheld in memory (never written to the event cache) until SetConsentState is
+	 *  called: granted replays them, so the session_start from launch is not lost;
+	 *  denied discards them. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="GameRebellion|Privacy")
+	bool bRequireConsent = false;
+
+	/** Sample FPS every frame and refresh battery/connection periodically, the way
+	 *  the Unity SDK's metrics collector does. Without this, session_stop carries no
+	 *  avg_fps/min_fps and health events carry no fps at all. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="GameRebellion")
+	bool bAutoCollectMetrics = true;
+
+	// Migrates projects written against the v1.0 single-flag semantics. See the .cpp.
+	virtual void PostInitProperties() override;
 
 	virtual FName GetCategoryName() const override { return FName(TEXT("Plugins")); }
 };

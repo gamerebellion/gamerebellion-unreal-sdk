@@ -54,6 +54,13 @@ int32 UGameRebellionBPLibrary::SetConsent(const UObject* WorldContextObject, boo
 	return -3;
 }
 
+int32 UGameRebellionBPLibrary::SetConsentState(const UObject* WorldContextObject, EGrConsent Consent)
+{
+	if (auto* Sub = GetSubsystem(WorldContextObject))
+		return Sub->SetConsentState(Consent);
+	return -3;
+}
+
 int32 UGameRebellionBPLibrary::FlushEvents(const UObject* WorldContextObject)
 {
 	if (auto* Sub = GetSubsystem(WorldContextObject))

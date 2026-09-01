@@ -34,7 +34,7 @@ Every non-`const` function returns `int32`:
 
 | Function | Notes |
 | --- | --- |
-| `int32 InitSDK()` | Initializes from the settings object. Called automatically on game instance start when `ApiKey` is set and `bAutoTrackSession` is on. Safe to call explicitly when it is off. |
+| `int32 InitSDK()` | Initializes from the settings object. Called automatically on game instance start when `ApiKey` is set and `bAutoInitialize` is on. Safe to call explicitly when it is off. |
 | `int32 ShutdownSDK(const FString& EndReason = "normal")` | Flushes and tears down. Called automatically on subsystem deinitialize. |
 | `int32 GetState() const` | `0` uninitialized · `1` initializing · `2` ready · `3` paused · `4` flushing · `5` shutting down · `6` error. |
 | `FString GetLastError() const` | Last error message from the native SDK, or empty. |
@@ -67,7 +67,8 @@ All parameters are `const FString&` unless noted.
 
 | Function | Notes |
 | --- | --- |
-| `int32 SetConsent(bool bGranted)` | Until granted, events are not transmitted. Call as soon as the user's choice is known. |
+| `int32 SetConsentState(EGrConsent Consent)` | `Unknown` / `Granted` / `Denied`. `Denied` minimises — events still flow, stripped of every identifying field. `Granted` releases anything withheld under `bRequireConsent`. Safe to call before `InitSDK()`, which also suppresses collection. |
+| `int32 SetConsent(bool bGranted)` | Two-state shim: `true` → `Granted`, `false` → `Denied`. |
 | `int32 SetPaused(bool bPaused)` | Pauses collection and sending without shutting down. |
 | `int32 SetNetworkOnline(bool bOnline)` | Tell the SDK about connectivity you already track, so it can back off instead of retrying. |
 | `int32 Flush()` | Sends buffered events now instead of waiting for the batch limits. |
@@ -83,6 +84,7 @@ All parameters are `const FString&` unless noted.
 | `Track Achievement` | `TrackAchievement` |
 | `Track Transaction` | `TrackTransaction` |
 | `Set Consent` | `SetConsent` |
+| `Set Consent State` | `SetConsentState` |
 | `Flush Events` | `Flush` |
 | `Get SDK State` | `GetState` (pure) |
 | `Get SDK Last Error` | `GetLastError` (pure) |
@@ -101,7 +103,8 @@ under `[/Script/GameRebellion.GameRebellionSettings]`.
 | `ApiKey` | `FString` | *(empty)* | Required. |
 | `Environment` | `EGrEnvironment` | `Production` | `Production` · `Staging` · `Development`. |
 | `BuildNumber` | `FString` | *(empty)* | Falls back to the project's `BUILD_VERSION`, then `ProjectVersion`. |
-| `bAutoTrackSession` | `bool` | `true` | Auto-init on game instance start. |
+| `bAutoInitialize` | `bool` | `true` | Auto-init on game instance start (needs `ApiKey`). Turn off to gate init behind a consent prompt. |
+| `bRequireConsent` | `bool` | `false` | Opt-in model: withhold events until `SetConsentState(Granted)`, and block outright on `Denied`. Off by default, where `Unknown` transmits in full and `Denied` minimises. |
 | `BatchSizeBytes` | `int32` | `65536` | Clamped by the core to 1 KB – 1 MB. |
 | `BatchMaxEvents` | `int32` | `100` | Clamped to 1 – 1000. |
 | `FlushIntervalMs` | `int32` | `30000` | Clamped to 1 s – 5 min. |

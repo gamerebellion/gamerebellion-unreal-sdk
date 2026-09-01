@@ -111,7 +111,7 @@ UGameRebellionSubsystem* GR =
 GR->TrackProgression(TEXT("level"), TEXT("complete"), TEXT("world_1"));
 ```
 
-Session tracking has already started by this point — `bAutoTrackSession` is on
+Session tracking has already started by this point — `bAutoInitialize` is on
 by default, so the SDK initializes with your game instance as soon as `ApiKey`
 is set.
 
@@ -149,10 +149,11 @@ Environment=Staging
 | `ApiKey` | *(empty)* | **Required.** The SDK will not auto-initialize without it. |
 | `Environment` | `Production` | Backend the SDK talks to — `Production` / `Staging` / `Development`. |
 | `BuildNumber` | *(empty)* | Build identifier reported with events. Empty = the project's `BUILD_VERSION`, then `ProjectVersion`. |
-| `bAutoTrackSession` | `true` | Initializes the SDK on game instance start when `ApiKey` is set. Set `false` to call `InitSDK()` yourself. |
+| `bAutoInitialize` | `true` | Initializes the SDK on game instance start when `ApiKey` is set. Set `false` to call `InitSDK()` yourself — use this for consent gating. |
 | `BatchSizeBytes` | `65536` | Max size of one event batch before sending. Clamped to 1 KB – 1 MB. |
 | `BatchMaxEvents` | `100` | Max events per batch before sending. Clamped to 1 – 1000. |
 | `FlushIntervalMs` | `30000` | How often buffered events are flushed even if batch limits aren't reached. Clamped to 1 s – 5 min. |
+| `bRequireConsent` | `false` | Opt-in consent. Off by default: `Unknown` transmits in full (matching AppsFlyer/Adjust/GameAnalytics) and `Denied` minimises — events still flow with every identifying field stripped. On: events are withheld until `SetConsentState(Granted)`, and `Denied` blocks outright. |
 | `bEnableCompression` | `false` | Gzip event batches before upload. |
 
 The game version reported with events comes from your project's

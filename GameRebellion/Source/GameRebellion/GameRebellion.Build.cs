@@ -14,7 +14,10 @@ public class GameRebellion : ModuleRules
 			"Engine",
 			"DeveloperSettings",
 			"Projects",
-			"RHI"
+			"RHI",
+			// FDisplayMetrics -- the display resolution is something only the engine
+			// can answer, so the host supplies it.
+			"ApplicationCore"
 		});
 
 		string ThirdPartyRoot = Path.GetFullPath(

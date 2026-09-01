@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
+#include "GameRebellionSettings.h"
 #include "GameRebellionBPLibrary.generated.h"
 
 UCLASS()
@@ -32,6 +33,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category="GameRebellion",
 		meta=(WorldContext="WorldContextObject"))
 	static int32 SetConsent(const UObject* WorldContextObject, bool bGranted);
+
+	UFUNCTION(BlueprintCallable, Category="GameRebellion",
+		meta=(WorldContext="WorldContextObject"))
+	static int32 SetConsentState(const UObject* WorldContextObject, EGrConsent Consent);
 
 	UFUNCTION(BlueprintCallable, Category="GameRebellion",
 		meta=(WorldContext="WorldContextObject"))

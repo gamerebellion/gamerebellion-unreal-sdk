@@ -16,12 +16,13 @@ ApiKey=your-api-key-here
 Environment=Production
 ```
 
-With `ApiKey` set and `bAutoTrackSession` on (the default), the SDK initializes
+With `ApiKey` set and `bAutoInitialize` on (the default), the SDK initializes
 with your game instance and session tracking starts immediately. There is no
 `Initialize()` call to make.
 
-To initialize manually instead, set `bAutoTrackSession=False` and call `InitSDK()`
-when you're ready — for example after your own consent prompt.
+To initialize manually instead, set `bAutoInitialize=False` and call `InitSDK()`
+when you're ready — for example after your own consent prompt. Session tracking
+is not configurable and is always on.
 
 ## Track an event — C++
 
@@ -93,14 +94,33 @@ non-blocking: events are buffered and sent in batches.
 
 ## Consent
 
-If your game needs explicit analytics consent, gate it:
+Consent is tri-state: `Unknown`, `Granted`, `Denied`.
 
 ```cpp
-GR->SetConsent(bUserAgreed);
+GR->SetConsentState(EGrConsent::Granted);   // or ::Denied
 ```
 
-Call it as soon as you know the answer. Until consent is granted, events are not
-transmitted.
+Call it as soon as the player answers.
+
+**A refusal minimises rather than silences.** Events from a denied player still flow —
+so install, session and DAU counts survive — but every identifying field is nulled
+before anything is sent: advertising and vendor IDs, the install ID, IP addresses,
+names, email, phone, wallet addresses, precise location. What remains is platform,
+OS version, session ID and the gameplay measures themselves.
+
+A game that never calls it stays in `Unknown` and transmits in full. That matches
+AppsFlyer, Adjust and GameAnalytics: absence of a signal is not a refusal.
+
+For a true opt-in model, tick **Require Consent** in Project Settings. Events are then
+withheld in memory — never written to the event cache — until you answer: `Granted`
+replays them, so the `session_start` from launch survives the prompt, and `Denied`
+blocks outright rather than minimising.
+
+Calling `SetConsentState` **before** `InitSDK()` is supported and worth doing when you
+have a stored answer from a previous run: a refusal known that early also suppresses
+*collection*, so the advertising ID is never read and the IP lookup never runs.
+
+Obtaining consent is your responsibility as the integrating developer.
 
 ## Verify it works
 

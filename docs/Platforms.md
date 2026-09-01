@@ -80,9 +80,22 @@ using the project's saved directory — no action needed.
 
 ## Consent and privacy
 
-The plugin transmits nothing until consent is granted where your jurisdiction
-requires it — call `SetConsent(true)` once the user's choice is known. Obtaining
-consent is your responsibility as the integrating developer; see the
+`SetConsentState(EGrConsent::Denied)` minimises: events still flow, with every
+identifying field nulled — advertising and vendor IDs, the install ID, IPs, names,
+email, phone, wallet addresses and sub-country location. Install and DAU counts
+survive; the player does not become re-identifiable.
+
+By default a game that never calls it stays in `Unknown` and transmits in full — the
+same posture AppsFlyer, Adjust and GameAnalytics take when no consent signal is sent.
+
+Where your jurisdiction requires an opt-in model, enable **Require Consent** in Project
+Settings: events are then withheld in memory until `SetConsentState(EGrConsent::Granted)`
+releases them, and discarded if consent is denied or the process exits first.
+
+Recording a stored refusal *before* `InitSDK()` additionally suppresses collection — the
+advertising ID is never read and the IP lookup never runs.
+
+Obtaining consent is your responsibility as the integrating developer; see the
 [LICENSE](../LICENSE.md) and
 [Privacy Policy](https://gamerebellion.com/privacy-policy).
 

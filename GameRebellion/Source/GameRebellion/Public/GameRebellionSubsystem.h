@@ -21,8 +21,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category="GameRebellion")
 	int32 ShutdownSDK(const FString& EndReason = TEXT("normal"));
 
+	/** Two-state shim: true -> Granted, false -> Denied. Prefer SetConsentState. */
 	UFUNCTION(BlueprintCallable, Category="GameRebellion")
 	int32 SetConsent(bool bGranted);
+
+	/** Records the player's choice. Denied gates every event; Granted releases anything
+	 *  withheld while bRequireConsent held it back (so the launch session_start survives
+	 *  a consent prompt). Call as soon as the answer is known. */
+	UFUNCTION(BlueprintCallable, Category="GameRebellion")
+	int32 SetConsentState(EGrConsent Consent);
 
 	UFUNCTION(BlueprintCallable, Category="GameRebellion")
 	int32 SetPaused(bool bPaused);
@@ -74,6 +81,17 @@ private:
 	void BindLifecycleDelegates();
 	void UnbindLifecycleDelegates();
 	void SendDeviceInfo();
+	void SendIdentifiers();
+
+	// Per-frame metrics collection (FPS, and memory on platforms where the SDK
+	// cannot read it itself). See TickMetrics.
+	void StartMetricsCollection();
+	void StopMetricsCollection();
+	bool TickMetrics(float DeltaTime);
+
+	FTSTicker::FDelegateHandle MetricsTickerHandle;
+	float MemorySampleAccumulator = 0.0f;
+	float DeviceInfoRefreshAccumulator = 0.0f;
 
 	// Periodically drains the native SDK's internal log buffer to UE_LOG so the
 	// transport/auth/pipeline diagnostics (e.g. "[Transport] Batch sent successfully"
@@ -90,6 +108,10 @@ private:
 	void OnAppWillTerminate();
 
 	bool bInitialized = false;
+
+	// Last answer passed to SetConsentState. Drives whether SendIdentifiers collects,
+	// and whether a consent change needs to re-push. Unknown until the game answers.
+	EGrConsent LastConsent = EGrConsent::Unknown;
 
 	FDelegateHandle DeactivateHandle;
 	FDelegateHandle ReactivateHandle;

@@ -21,6 +21,11 @@ extern "C" {
 #define GR_ENV_STAGING      1
 #define GR_ENV_PRODUCTION   2
 
+// Consent enum
+#define GR_CONSENT_UNKNOWN  0
+#define GR_CONSENT_GRANTED  1
+#define GR_CONSENT_DENIED   2
+
 // SDK state enum
 #define GR_STATE_UNINITIALIZED 0
 #define GR_STATE_INITIALIZING  1
@@ -70,11 +75,32 @@ int32_t gr_initialize(const GrConfig* config);
 // Absolute writable directory for the SDK's durable event cache. Must be
 // called BEFORE gr_initialize on sandboxed platforms (Android, iOS).
 int32_t gr_set_data_dir(const char* dir_utf8);
+// Sparse overlay of host-known device facts. Every string may be NULL and every
+// double may be NaN, meaning "not supplied" -- the SDK then fills that field from
+// its own platform provider, so pushing one field never blanks the others. Send
+// only what the engine alone knows (hardware model on mobile, screen resolution,
+// the platform label); leave the rest NULL and let the SDK answer. Call BEFORE
+// gr_initialize; safe to call again later to refresh volatile values.
 int32_t gr_set_device_info(const GrDeviceInfo* info);
+// Platform advertising/vendor identifiers (GAID, ANDROID_ID, IDFA, IDFV). Kept
+// out of GrDeviceInfo so that struct's layout stays frozen. Any argument may be
+// NULL. Like gr_set_device_info, call BEFORE gr_initialize. The SDK reports
+// these in their own fields -- the device id itself is owned by the SDK and is
+// derived from them only on first launch.
+int32_t gr_set_identifiers(const char* aaid, const char* android_id,
+                           const char* idfa, const char* idfv);
 int32_t gr_shutdown(const char* end_reason);
 int32_t gr_get_state(void);
 int32_t gr_get_last_error(char* out_buffer, uint32_t capacity);
+// Player analytics consent. 0=unknown, 1=granted, 2=denied.
+// Unknown transmits unless gr_set_consent_policy enabled the opt-in model; denied gates
+// every event. Events withheld while consent is unresolved are buffered in memory and
+// replayed on grant, discarded on denial, and never written to the durable cache.
 int32_t gr_set_consent(int32_t state);
+// Opt-in consent policy. Call BEFORE gr_initialize. Non-zero makes GR_CONSENT_UNKNOWN
+// behave as denied, so nothing transmits until gr_set_consent(GR_CONSENT_GRANTED).
+// Kept out of GrConfig so that struct's layout stays frozen.
+int32_t gr_set_consent_policy(int32_t require_consent);
 int32_t gr_set_paused(int32_t paused);
 int32_t gr_set_network_online(int32_t online);
 int32_t gr_flush(void);

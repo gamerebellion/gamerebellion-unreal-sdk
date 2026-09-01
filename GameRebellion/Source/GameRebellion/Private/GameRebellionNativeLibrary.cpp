@@ -15,7 +15,9 @@ FString FGameRebellionNativeLibrary::LastError;
 gr_initialize_fn FGameRebellionNativeLibrary::Initialize = nullptr;
 gr_set_data_dir_fn FGameRebellionNativeLibrary::SetDataDir = nullptr;
 gr_set_device_info_fn FGameRebellionNativeLibrary::SetDeviceInfo = nullptr;
+gr_set_identifiers_fn FGameRebellionNativeLibrary::SetIdentifiers = nullptr;
 gr_set_consent_fn FGameRebellionNativeLibrary::SetConsent = nullptr;
+gr_set_consent_policy_fn FGameRebellionNativeLibrary::SetConsentPolicy = nullptr;
 gr_track_level_completed_fn FGameRebellionNativeLibrary::TrackLevelCompleted = nullptr;
 gr_shutdown_fn FGameRebellionNativeLibrary::Shutdown = nullptr;
 gr_get_state_fn FGameRebellionNativeLibrary::GetState = nullptr;
@@ -46,6 +48,14 @@ gr_drain_logs_fn FGameRebellionNativeLibrary::DrainLogs = nullptr;
 gr_record_frame_fn FGameRebellionNativeLibrary::RecordFrame = nullptr;
 gr_record_memory_fn FGameRebellionNativeLibrary::RecordMemory = nullptr;
 
+#if PLATFORM_IOS
+// Weak so the plugin still links against a core archive built before this export
+// existed: an unresolved weak reference binds to null, which the null-check at the
+// call site already handles. Without it, an older ThirdParty/iOS/ archive becomes an
+// undefined-symbol link failure for the entire app.
+extern "C" __attribute__((weak)) int32_t gr_set_consent_policy(int32_t);
+#endif
+
 bool FGameRebellionNativeLibrary::Load()
 {
     if (Handle)
@@ -65,7 +75,9 @@ bool FGameRebellionNativeLibrary::Load()
     Initialize = &gr_initialize;
     SetDataDir = &gr_set_data_dir;
     SetDeviceInfo = &gr_set_device_info;
+    SetIdentifiers = &gr_set_identifiers;
     SetConsent = &gr_set_consent;
+    SetConsentPolicy = &gr_set_consent_policy;
     TrackLevelCompleted = &gr_track_level_completed;
     Shutdown = &gr_shutdown;
     GetState = &gr_get_state;
@@ -145,7 +157,9 @@ bool FGameRebellionNativeLibrary::Load()
     Initialize = reinterpret_cast<gr_initialize_fn>(LoadExport("gr_initialize"));
     SetDataDir = reinterpret_cast<gr_set_data_dir_fn>(LoadExport("gr_set_data_dir"));
     SetDeviceInfo = reinterpret_cast<gr_set_device_info_fn>(LoadExport("gr_set_device_info"));
+    SetIdentifiers = reinterpret_cast<gr_set_identifiers_fn>(LoadExport("gr_set_identifiers"));
     SetConsent = reinterpret_cast<gr_set_consent_fn>(LoadExport("gr_set_consent"));
+    SetConsentPolicy = reinterpret_cast<gr_set_consent_policy_fn>(LoadExport("gr_set_consent_policy"));
     TrackLevelCompleted = reinterpret_cast<gr_track_level_completed_fn>(LoadExport("gr_track_level_completed"));
     Shutdown = reinterpret_cast<gr_shutdown_fn>(LoadExport("gr_shutdown"));
     GetState = reinterpret_cast<gr_get_state_fn>(LoadExport("gr_get_state"));
@@ -217,7 +231,9 @@ void FGameRebellionNativeLibrary::ResetFunctions()
     Initialize = nullptr;
     SetDataDir = nullptr;
     SetDeviceInfo = nullptr;
+    SetIdentifiers = nullptr;
     SetConsent = nullptr;
+    SetConsentPolicy = nullptr;
     TrackLevelCompleted = nullptr;
     Shutdown = nullptr;
     GetState = nullptr;

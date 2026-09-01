@@ -27,7 +27,8 @@ Project Settings → **Plugins → GameRebellion** (or edit
 |---|---|
 | `ApiKey` | Required. The SDK won't auto-init without it. |
 | `Environment` | `Production` (default) / `Staging` / `Development`. |
-| `bAutoTrackSession` | Default `true` — auto-initializes the SDK on game instance start if `ApiKey` is set. Set `false` to call `InitSDK()` manually instead. |
+| `bAutoInitialize` | Default `true` — auto-initializes the SDK on game instance start if `ApiKey` is set. Set `false` to call `InitSDK()` manually instead (e.g. after a consent prompt). |
+| `bRequireConsent` | Default `false` — opt-in consent. Off: `Unknown` transmits in full, `Denied` minimises. On: events are withheld until `SetConsentState(Granted)`, and `Denied` blocks. |
 | `BatchSizeBytes` / `BatchMaxEvents` / `FlushIntervalMs` | Event batching tuning; defaults are reasonable for most games. |
 | `BuildNumber` | Optional; falls back to your project's `BUILD_VERSION` / `ProjectVersion` if left empty. |
 
@@ -48,9 +49,10 @@ or use the static Blueprint-function-library wrappers
 Common calls (same set on both APIs):
 - `TrackJson(EventName, JsonPayload)` — generic event
 - `TrackLevelUp(Level)`, `TrackAchievement(Id)`, `TrackTransaction(Amount, Currency, Type, Description)`
-- `SetConsent(bGranted)`, `Flush()`, `GetState()`, `GetLastError()`
+- `SetConsentState(Consent)` — `Unknown`/`Granted`/`Denied`; `Denied` minimises (events flow, identifiers stripped)
+- `SetConsent(bGranted)` (two-state shim), `Flush()`, `GetState()`, `GetLastError()`
 
-If `bAutoTrackSession` is on and `ApiKey` is set, session tracking starts
+If `bAutoInitialize` is on and `ApiKey` is set, session tracking starts
 automatically — no manual `InitSDK()` call needed for the common case.
 
 ## Platform notes
