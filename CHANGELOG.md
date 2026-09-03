@@ -14,8 +14,11 @@ core 1.0.0.
 ### Added
 
 - `UGameRebellionSubsystem` (`UGameInstanceSubsystem`) — the SDK entry point.
-  Auto-initializes on game instance start when `ApiKey` is set and
-  `bAutoTrackSession` is on.
+  Auto-initializes on game instance start when `bAutoInitialize` is on (the
+  default) and `ApiKey` is set. Turn `bAutoInitialize` off to gate
+  initialization behind your own consent prompt and call `InitSDK()` yourself;
+  it controls only *when* the SDK initializes. Session tracking itself is
+  always on — the native core has no usable mode without a live session.
 - Blueprint access via `UGameRebellionBPLibrary` static wrappers, plus every
   subsystem function directly through a **Get GameInstance Subsystem** node.
 - Typed events: `TrackProgression`, `TrackLevelUp`, `TrackAchievement`,

@@ -92,7 +92,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="GameRebellion")
 	bool bAutoCollectMetrics = true;
 
-	// Migrates projects written against the v1.0 single-flag semantics. See the .cpp.
+	// Migrates projects written against the pre-1.0 single-flag semantics. See the .cpp.
 	virtual void PostInitProperties() override;
 
 	virtual FName GetCategoryName() const override { return FName(TEXT("Plugins")); }

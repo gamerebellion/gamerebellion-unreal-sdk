@@ -106,8 +106,9 @@ void UGameRebellionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 
 	const UGameRebellionSettings* Settings = GetDefault<UGameRebellionSettings>();
-	// v1.0 gated this on bAutoTrackSession, which also disabled the core's session
-	// tracking and with it every event. That setting is gone; see PostInitProperties.
+	// Pre-1.0 builds gated this on bAutoTrackSession, which also disabled the core's
+	// session tracking and with it every event. That setting never shipped in 1.0.0;
+	// see PostInitProperties for the legacy-ini migration.
 	if (Settings && Settings->bAutoInitialize && !Settings->ApiKey.IsEmpty())
 	{
 		InitSDK();
