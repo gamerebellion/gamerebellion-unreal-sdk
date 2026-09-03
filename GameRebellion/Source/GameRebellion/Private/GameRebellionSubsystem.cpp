@@ -15,6 +15,10 @@
 
 #if PLATFORM_ANDROID
 #include "Android/AndroidPlatformMisc.h"
+// AndroidJavaEnv::GetJavaEnv/GetGameActivityThis and FJavaHelper, both in Core --
+// no extra module dependency. Used for the one device fact UE does not expose
+// (see GetDeviceName).
+#include "Android/AndroidJavaEnv.h"
 #endif
 #if PLATFORM_IOS
 #include <sys/utsname.h>
@@ -39,16 +43,53 @@ static FString GetConfiguredProjectVersion()
 	return ProjectVersion;
 }
 
+// The store's build counter for this platform: Android versionCode, iOS
+// CFBundleVersion. Both are packaging settings UE writes straight into the manifest
+// and Info.plist, so reading them back from GConfig gives the same value the store
+// sees -- and the same value the Unity SDK reports, which reads versionCode /
+// CFBundleVersion through its native adapter. Without this the column held an engine
+// build string in one SDK and a store counter in the other, so builds could not be
+// grouped or ordered across the two.
+//
+// Android note: bStoreVersionOffsetArm64/x8664 shift the packaged versionCode per
+// architecture; StoreVersion is the base value, which is what a per-build number
+// should be.
+static FString GetPlatformBuildNumber()
+{
+	if (GConfig == nullptr)
+	{
+		return FString();
+	}
+
+	FString BuildNumber;
+#if PLATFORM_ANDROID
+	GConfig->GetString(
+		TEXT("/Script/AndroidRuntimeSettings.AndroidRuntimeSettings"),
+		TEXT("StoreVersion"), BuildNumber, GEngineIni);
+#elif PLATFORM_IOS
+	GConfig->GetString(
+		TEXT("/Script/IOSRuntimeSettings.IOSRuntimeSettings"),
+		TEXT("BundleVersion"), BuildNumber, GEngineIni);
+#endif
+	return BuildNumber;
+}
+
 // FApp::GetBuildVersion() returns the engine branding string ("++UE5+Release-...")
 // unless the project overrides BUILD_VERSION, so by itself it cannot identify a
-// game build. Prefer the explicit setting, then a project-defined BUILD_VERSION,
-// then ProjectVersion.
+// game build. Prefer the explicit setting, then the platform's own build counter,
+// then a project-defined BUILD_VERSION, then ProjectVersion.
 static FString GetConfiguredBuildNumber()
 {
 	const UGameRebellionSettings* Settings = GetDefault<UGameRebellionSettings>();
 	if (Settings && !Settings->BuildNumber.IsEmpty())
 	{
 		return Settings->BuildNumber;
+	}
+
+	const FString PlatformBuildNumber = GetPlatformBuildNumber();
+	if (!PlatformBuildNumber.IsEmpty())
+	{
+		return PlatformBuildNumber;
 	}
 
 	FString BuildVersion = FApp::GetBuildVersion();
@@ -479,16 +520,145 @@ namespace GameRebellionHostInfo
 #endif
 	}
 
-	/// GetBatteryLevel() is 0-100; the SDK field (and the Unity SDK) is a 0-1
-	/// fraction. Reporting the raw value would put this platform 100x off.
-	static double GetBatteryFraction()
+#if PLATFORM_ANDROID
+	/// Battery charge, 0-100, read from BatteryManager. -1 when unavailable.
+	///
+	/// Android does NOT go through FPlatformMisc::GetBatteryLevel(), because on
+	/// Android that function cannot return anything but zero:
+	///
+	///   FAndroidMisc::GetBatteryLevel() returns CurrentBatteryState.Level, a static
+	///   zero-initialised struct in AndroidPlatformMisc.cpp. Its only writer is the
+	///   JNI callback Java_com_epicgames_unreal_BatteryReceiver_dispatchEvent, which
+	///   fires from BatteryReceiver.java -- whose startReceiver() is never called by
+	///   the engine. Nothing in Engine/Build/Android or UnrealBuildTool references
+	///   the class outside its own file, in 5.5 or 5.8: the receiver is dead code.
+	///   (And if it were registered, startReceiver seeds state from
+	///   activity.getIntent() -- the launch intent -- rather than the sticky
+	///   broadcast registerReceiver returns, so the initial value would be empty
+	///   anyway.)
+	///
+	/// So the engine reported a flat 0% for a phone at 87% while the Unity SDK, which
+	/// reads BatteryManager through its Java adapter, reported the real charge on the
+	/// same handset. This is that same read, done in plain JNI:
+	/// registerReceiver(null, ACTION_BATTERY_CHANGED) returns the current sticky
+	/// broadcast immediately without registering anything (so there is nothing to
+	/// unregister), and EXTRA_LEVEL/EXTRA_SCALE carry the charge.
+	///
+	/// Same rules as the device-name read below: plain JNI on system classes, every
+	/// failure path returns "unavailable", exceptions cleared rather than routed
+	/// through AndroidJavaEnv::CheckJavaException(), which asserts.
+	static int32 ReadAndroidBatteryPercent()
 	{
-		const int32 Level = FPlatformMisc::GetBatteryLevel();
-		if (Level < 0 || Level > 100)
+		JNIEnv* Env = AndroidJavaEnv::GetJavaEnv();
+		jobject Activity = AndroidJavaEnv::GetGameActivityThis();
+		if (Env == nullptr || Activity == nullptr)
+		{
+			return -1;
+		}
+
+		int32 Percent = -1;
+
+		jclass ActivityClass = Env->GetObjectClass(Activity);
+		jclass FilterClass   = Env->FindClass("android/content/IntentFilter");
+		jclass IntentClass   = Env->FindClass("android/content/Intent");
+
+		if (ActivityClass != nullptr && FilterClass != nullptr && IntentClass != nullptr)
+		{
+			jmethodID FilterCtor = Env->GetMethodID(
+				FilterClass, "<init>", "(Ljava/lang/String;)V");
+			jmethodID RegisterReceiver = Env->GetMethodID(
+				ActivityClass, "registerReceiver",
+				"(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)"
+				"Landroid/content/Intent;");
+			jmethodID GetIntExtra = Env->GetMethodID(
+				IntentClass, "getIntExtra", "(Ljava/lang/String;I)I");
+
+			if (FilterCtor != nullptr && RegisterReceiver != nullptr && GetIntExtra != nullptr)
+			{
+				jstring Action = Env->NewStringUTF("android.intent.action.BATTERY_CHANGED");
+				jobject Filter = Env->NewObject(FilterClass, FilterCtor, Action);
+
+				// A null receiver means "just hand me the current sticky broadcast".
+				// ACTION_BATTERY_CHANGED is a protected system broadcast, so this needs
+				// no RECEIVER_EXPORTED flag even on API 34+; the Unity SDK's Java
+				// adapter makes the identical call and works on Android 15.
+				jobject BatteryIntent = (Filter != nullptr)
+					? Env->CallObjectMethod(Activity, RegisterReceiver, nullptr, Filter)
+					: nullptr;
+
+				if (Env->ExceptionCheck())
+				{
+					Env->ExceptionClear();
+				}
+				else if (BatteryIntent != nullptr)
+				{
+					jstring LevelKey = Env->NewStringUTF("level");
+					jstring ScaleKey = Env->NewStringUTF("scale");
+
+					const jint Level = Env->CallIntMethod(BatteryIntent, GetIntExtra, LevelKey, -1);
+					const jint Scale = Env->CallIntMethod(BatteryIntent, GetIntExtra, ScaleKey, -1);
+
+					if (Env->ExceptionCheck())
+					{
+						Env->ExceptionClear();
+					}
+					else if (Level >= 0 && Scale > 0)
+					{
+						Percent = static_cast<int32>((Level * 100) / Scale);
+					}
+
+					if (LevelKey != nullptr) Env->DeleteLocalRef(LevelKey);
+					if (ScaleKey != nullptr) Env->DeleteLocalRef(ScaleKey);
+				}
+
+				if (BatteryIntent != nullptr) Env->DeleteLocalRef(BatteryIntent);
+				if (Filter != nullptr)        Env->DeleteLocalRef(Filter);
+				if (Action != nullptr)        Env->DeleteLocalRef(Action);
+			}
+		}
+
+		if (Env->ExceptionCheck())
+		{
+			Env->ExceptionClear();
+		}
+		if (IntentClass != nullptr)   Env->DeleteLocalRef(IntentClass);
+		if (FilterClass != nullptr)   Env->DeleteLocalRef(FilterClass);
+		if (ActivityClass != nullptr) Env->DeleteLocalRef(ActivityClass);
+
+		return Percent;
+	}
+#endif
+
+	/// Charge as a percentage, 0-100 -- the SDK-wide scale, matching what the core's
+	/// own providers report on every platform (PAYLOAD_FIELDS.md). NaN means unknown,
+	/// which the SDK reads as "not supplied" and leaves the field off the payload.
+	///
+	/// Android reads BatteryManager directly (see above). Everywhere else
+	/// FPlatformMisc::GetBatteryLevel() is already 0-100 and passes through unscaled;
+	/// it is implemented only on Android and iOS -- on iOS IOSAppDelegate enables
+	/// battery monitoring and keeps the value current -- and returns -1 on desktop,
+	/// where the SDK reads the battery itself.
+	///
+	/// The zero rejection applies only to the engine path, where a zero cannot be
+	/// told apart from an unpopulated cache. The Android read has no such ambiguity:
+	/// its zero comes from EXTRA_LEVEL and is a real, if brief, reading.
+	static double GetBatteryPercent()
+	{
+#if PLATFORM_ANDROID
+		const int32 Percent = ReadAndroidBatteryPercent();
+		if (Percent < 0 || Percent > 100)
 		{
 			return std::nan("");
 		}
-		return static_cast<double>(Level) / 100.0;
+		return static_cast<double>(Percent);
+#else
+		const int32 Level = FPlatformMisc::GetBatteryLevel();
+		if (Level <= 0 || Level > 100)
+		{
+			return std::nan("");
+		}
+		return static_cast<double>(Level);
+#endif
 	}
 
 	static FString GetConnectionType()
@@ -567,71 +737,120 @@ namespace GameRebellionHostInfo
 		return static_cast<double>(FreeBytes) / (1024.0 * 1024.0);
 	}
 
+#if PLATFORM_ANDROID
+	/// Settings.Global.DEVICE_NAME -- the name the user gave the phone ("Dmytro's
+	/// Pixel"), which is what the Unity SDK reports for computer_name on Android
+	/// through its Java adapter (GRAndroidNativeAdapter.getDeviceName). This mirrors
+	/// that read, including the pre-API-25 bluetooth-name fallback, so one phone
+	/// reads the same in both SDKs; without it computer_name was simply missing from
+	/// every Unreal Android session.
+	///
+	/// Deliberately plain JNI: the plugin ships no Java, no AAR and no UPL Java
+	/// additions (see GameRebellion_APL.xml), and both classes here are system
+	/// classes the bootstrap loader finds, so FindClass works without the engine's
+	/// class loader. Exceptions are cleared rather than routed through
+	/// AndroidJavaEnv::CheckJavaException(), which asserts.
+	///
+	/// Every failure path returns empty, which reaches the SDK as "not supplied".
+	static FString ReadAndroidSetting(const char* SettingsClassName, const char* SettingKey)
+	{
+		JNIEnv* Env = AndroidJavaEnv::GetJavaEnv();
+		jobject Activity = AndroidJavaEnv::GetGameActivityThis();
+		if (Env == nullptr || Activity == nullptr)
+		{
+			return FString();
+		}
+
+		FString Result;
+
+		jclass ActivityClass = Env->GetObjectClass(Activity);
+		jclass SettingsClass = Env->FindClass(SettingsClassName);
+		if (ActivityClass != nullptr && SettingsClass != nullptr)
+		{
+			jmethodID GetContentResolver = Env->GetMethodID(
+				ActivityClass, "getContentResolver", "()Landroid/content/ContentResolver;");
+			jmethodID GetSetting = Env->GetStaticMethodID(
+				SettingsClass, "getString",
+				"(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;");
+
+			if (GetContentResolver != nullptr && GetSetting != nullptr)
+			{
+				jobject Resolver = Env->CallObjectMethod(Activity, GetContentResolver);
+				if (!Env->ExceptionCheck() && Resolver != nullptr)
+				{
+					jstring Key = Env->NewStringUTF(SettingKey);
+					jstring Value = static_cast<jstring>(
+						Env->CallStaticObjectMethod(SettingsClass, GetSetting, Resolver, Key));
+
+					if (Env->ExceptionCheck())
+					{
+						Env->ExceptionClear();
+					}
+					else
+					{
+						// FStringFromLocalRef is null-safe and releases the ref.
+						Result = FJavaHelper::FStringFromLocalRef(Env, Value);
+					}
+
+					if (Key != nullptr) Env->DeleteLocalRef(Key);
+				}
+				if (Resolver != nullptr) Env->DeleteLocalRef(Resolver);
+			}
+		}
+
+		// A failed FindClass/GetMethodID leaves an exception pending; clear it before
+		// handing control back to Java-adjacent engine code.
+		if (Env->ExceptionCheck())
+		{
+			Env->ExceptionClear();
+		}
+		if (SettingsClass != nullptr) Env->DeleteLocalRef(SettingsClass);
+		if (ActivityClass != nullptr) Env->DeleteLocalRef(ActivityClass);
+
+		return Result.TrimStartAndEnd();
+	}
+#endif
+
 	/// The device's own name. Desktop is left to the SDK (it reads the machine name,
-	/// via scutil on macOS). Android needs a Java call the plugin does not make yet,
-	/// so it stays unset there rather than reporting the model in a name field.
+	/// via scutil on macOS).
 	static FString GetDeviceName()
 	{
 #if PLATFORM_IOS
 		FString Name = FPlatformProcess::ComputerName();   // gethostname()
 		Name.RemoveFromEnd(TEXT(".local"));
 		return Name;
+#elif PLATFORM_ANDROID
+		FString Name = ReadAndroidSetting("android/provider/Settings$Global", "device_name");
+		if (Name.IsEmpty())
+		{
+			Name = ReadAndroidSetting("android/provider/Settings$Secure", "bluetooth_name");
+		}
+		return Name;
 #else
 		return FString();
 #endif
 	}
 
-	/// Timestamp in the exact shape the SDK core emits for every other timestamp in
-	/// the payload: "yyyy-MM-ddTHH:mm:ss.fff+00:00" (the core's IClock.Iso8601
-	/// pattern, applied to a UTC DateTimeOffset). FDateTime::ToIso8601() would give
-	/// the equally valid "...Z" form, which would put two different notations in the
-	/// same column depending on which engine sent the event.
-	///
-	/// UE file timestamps are UTC, so the offset is always +00:00.
-	static FString FormatTimestamp(const FDateTime& Utc)
-	{
-		return FString::Printf(
-			TEXT("%04d-%02d-%02dT%02d:%02d:%02d.%03d+00:00"),
-			Utc.GetYear(), Utc.GetMonth(), Utc.GetDay(),
-			Utc.GetHour(), Utc.GetMinute(), Utc.GetSecond(), Utc.GetMillisecond());
-	}
-
-	/// Install/update timestamps for mobile; desktop is left to the SDK, which reads
-	/// them from the executable. The writable app directory is created when the app is
-	/// installed and survives updates, so its creation time is the install time.
-	static void GetAppTimes(const FString& DataDir, FString& OutInstall, FString& OutUpdate)
-	{
-#if PLATFORM_ANDROID || PLATFORM_IOS
-		const FFileStatData DirStat = IFileManager::Get().GetStatData(*DataDir);
-		if (DirStat.bIsValid && DirStat.CreationTime != FDateTime::MinValue())
-		{
-			OutInstall = FormatTimestamp(DirStat.CreationTime);
-		}
-
-		// iOS ONLY. FAndroidPlatformProcess inherits FGenericPlatformProcess without
-		// overriding ExecutablePath(), and the generic version is a hard
-		// UE_LOG(LogHAL, Fatal) -- calling it on Android kills the app during subsystem
-		// init, before gr_initialize ever runs. Android has no executable to stat
-		// anyway (the game is a .so inside an APK), so it falls through to the
-		// install-time value below.
-#if PLATFORM_IOS
-		const FString ExePath = FPlatformProcess::ExecutablePath();
-		if (!ExePath.IsEmpty())
-		{
-			const FFileStatData ExeStat = IFileManager::Get().GetStatData(*ExePath);
-			if (ExeStat.bIsValid && ExeStat.ModificationTime != FDateTime::MinValue())
-			{
-				OutUpdate = FormatTimestamp(ExeStat.ModificationTime);
-			}
-		}
-#endif
-
-		if (OutUpdate.IsEmpty())
-		{
-			OutUpdate = OutInstall;
-		}
-#endif
-	}
+	// app_install_time / app_update_time are deliberately NOT pushed from here.
+	//
+	// The plugin no longer formats timestamps at all. It used to hand-format these two
+	// to match the core's IClock.Iso8601 pattern ("...fff+00:00" rather than
+	// FDateTime::ToIso8601()'s equally valid "...Z"), because two notations in one
+	// column is a parsing problem for whoever reads it. With the core resolving them,
+	// there is one formatter again and no copy to keep in step.
+	//
+	// This used to stat the writable app directory on mobile and call its creation
+	// time the install time. That directory is created on first launch rather than at
+	// install, and "clear data" recreates it, so the value was really a first-launch
+	// timestamp -- while the Unity SDK reported PackageManager.firstInstallTime for
+	// the same phone. Two engines, two meanings, one column.
+	//
+	// The core resolves both fields instead: the real install date wherever a platform
+	// exposes one, and otherwise a first-launch timestamp it records once and persists
+	// beside the device id (Adapters/FirstLaunch.cs). That is the same value this used
+	// to compute, resolved in one place for both engines and both platforms, and it no
+	// longer needs FPlatformProcess::ExecutablePath() -- which is a hard Fatal on
+	// Android and had to be #if'd out.
 }
 
 void UGameRebellionSubsystem::SendDeviceInfo()
@@ -662,9 +881,6 @@ void UGameRebellionSubsystem::SendDeviceInfo()
 	FString ComputerName = GameRebellionHostInfo::GetDeviceName();
 	FString ScreenRes    = GameRebellionHostInfo::GetScreenResolution();
 	FString ConnType     = GameRebellionHostInfo::GetConnectionType();
-	FString InstallTime;
-	FString UpdateTime;
-	GameRebellionHostInfo::GetAppTimes(DataDir, InstallTime, UpdateTime);
 
 	FTCHARToUTF8 PlatformU(*Platform);
 	FTCHARToUTF8 ModelU(*DeviceModel);
@@ -674,8 +890,6 @@ void UGameRebellionSubsystem::SendDeviceInfo()
 	FTCHARToUTF8 CompU(*ComputerName);
 	FTCHARToUTF8 ScreenU(*ScreenRes);
 	FTCHARToUTF8 ConnU(*ConnType);
-	FTCHARToUTF8 InstallU(*InstallTime);
-	FTCHARToUTF8 UpdateU(*UpdateTime);
 
 	GrDeviceInfo Info = {};
 	Info.Platform        = PlatformU.Get();
@@ -683,9 +897,11 @@ void UGameRebellionSubsystem::SendDeviceInfo()
 	Info.OsVersion       = OsVersion.IsEmpty() ? nullptr : OsU.Get();
 	Info.GameVersion     = GameVersion.IsEmpty() ? nullptr : GameVerU.Get();
 	Info.BuildNumber     = BuildNumber.IsEmpty() ? nullptr : BuildU.Get();
-	Info.AppInstallTime  = InstallTime.IsEmpty() ? nullptr : InstallU.Get();
-	Info.AppUpdateTime   = UpdateTime.IsEmpty() ? nullptr : UpdateU.Get();
-	Info.BatteryLevel    = GameRebellionHostInfo::GetBatteryFraction();
+	// Left null on every platform: the SDK resolves the app timestamps -- see the note
+	// where GetAppTimes used to live.
+	Info.AppInstallTime  = nullptr;
+	Info.AppUpdateTime   = nullptr;
+	Info.BatteryLevel    = GameRebellionHostInfo::GetBatteryPercent();
 	Info.FreeStorageMB   = GameRebellionHostInfo::GetFreeStorageMB(DataDir);
 	// Memory is sampled by the SDK on its own cadence (a value pushed here would be a
 	// snapshot from init and would never move). iOS is the exception -- see TickMetrics.

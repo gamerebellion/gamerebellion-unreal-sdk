@@ -55,9 +55,11 @@ typedef struct {
     const char* OsVersion;
     const char* GameVersion;
     const char* BuildNumber;
+    // Leave null: the SDK resolves both (the real install date where a platform
+    // exposes one, else a first-launch timestamp it records and persists).
     const char* AppInstallTime;
     const char* AppUpdateTime;
-    double      BatteryLevel;       // NaN = unknown
+    double      BatteryLevel;       // percentage 0-100; NaN = unknown
     double      FreeStorageMB;      // NaN = unknown
     double      MemoryUsageMB;      // NaN = unknown
     const char* DeviceId;
