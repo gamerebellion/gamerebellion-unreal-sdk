@@ -1,6 +1,9 @@
 #include "GameRebellionSubsystem.h"
 #include "GameRebellionNativeLibrary.h"
 #include "GameRebellionNative.h"
+#include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
+#include "GrEditorEventCapture.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/App.h"
 #include "Misc/ConfigCacheIni.h"
@@ -31,6 +34,14 @@
 // same statement.  For multi-arg native calls that is fine because each
 // TCHAR_TO_UTF8 lives until the end of the full-expression.
 #define GR_STR(s) ((s).IsEmpty() ? nullptr : TCHAR_TO_UTF8(*(s)))
+
+// The arguments a Track call reports to the editor's Live events tab. Outside the
+// editor nothing is built, so a game pays nothing for the capture.
+#if WITH_EDITOR
+#define GR_CAPTURE_FIELDS(...) TArray<TPair<FString, FString>>{ __VA_ARGS__ }
+#else
+#define GR_CAPTURE_FIELDS(...) TArray<TPair<FString, FString>>()
+#endif
 
 // UE has no FApp::GetProjectVersion(); the configured ProjectVersion lives in
 // GeneralProjectSettings (DefaultGame.ini). Read it from GConfig.
@@ -138,6 +149,8 @@ int32 UGameRebellionSubsystem::InitSDK()
 	if (!FGameRebellionNativeLibrary::IsLoaded())
 	{
 		UE_LOG(LogTemp, Error, TEXT("[GameRebellion] Native library not loaded"));
+		RecordSdkEvent(TEXT("session_start"), GR_CAPTURE_FIELDS(), GR_ERR_INVALID_STATE,
+			TEXT("The SDK didn't start: its native library isn't loaded."));
 		return GR_ERR_INVALID_STATE;
 	}
 
@@ -145,6 +158,8 @@ int32 UGameRebellionSubsystem::InitSDK()
 	if (!Settings || Settings->ApiKey.IsEmpty())
 	{
 		UE_LOG(LogTemp, Error, TEXT("[GameRebellion] ApiKey not configured"));
+		RecordSdkEvent(TEXT("session_start"), GR_CAPTURE_FIELDS(), GR_ERR_INVALID_ARGS,
+			TEXT("The SDK didn't start: there's no API key in Project Settings > Plugins > GameRebellion."));
 		return GR_ERR_INVALID_ARGS;
 	}
 
@@ -221,6 +236,12 @@ int32 UGameRebellionSubsystem::InitSDK()
 	{
 		UE_LOG(LogTemp, Error, TEXT("[GameRebellion] Init failed (%d)"), Result);
 	}
+
+	RecordSdkEvent(TEXT("session_start"), GR_CAPTURE_FIELDS(
+		{ TEXT("Environment"), StaticEnum<EGrEnvironment>()->GetNameStringByValue(static_cast<int64>(Settings->Environment)) },
+		{ TEXT("ApiKey"), TEXT("\u2026") + Settings->ApiKey.Right(4) },
+		{ TEXT("GameVersion"), GameVer },
+		{ TEXT("BuildNumber"), BuildVer }), Result);
 	return Result;
 }
 
@@ -236,6 +257,7 @@ int32 UGameRebellionSubsystem::ShutdownSDK(const FString& EndReason)
 		Result = FGameRebellionNativeLibrary::Shutdown(GR_STR(EndReason));
 	}
 	bInitialized = false;
+	RecordSdkEvent(TEXT("session_stop"), GR_CAPTURE_FIELDS({ TEXT("Reason"), EndReason }), Result);
 	return Result;
 }
 
@@ -263,6 +285,8 @@ int32 UGameRebellionSubsystem::SetConsentState(EGrConsent Consent)
 		SendIdentifiers();
 	}
 
+	RecordSdkEvent(TEXT("consent"), GR_CAPTURE_FIELDS(
+		{ TEXT("Consent"), StaticEnum<EGrConsent>()->GetNameStringByValue(static_cast<int64>(Consent)) }), Result);
 	return Result;
 }
 
@@ -308,58 +332,143 @@ FString UGameRebellionSubsystem::DrainLogs() const
 
 int32 UGameRebellionSubsystem::TrackJson(const FString& EventName, const FString& JsonPayload)
 {
-	if (!FGameRebellionNativeLibrary::TrackJson) return GR_ERR_INVALID_STATE;
+	if (!FGameRebellionNativeLibrary::TrackJson)
+	{
+		return FinishTrack(*EventName, GR_CAPTURE_FIELDS({ TEXT("Json"), JsonPayload }), GR_ERR_INVALID_STATE);
+	}
 	if (!bInitialized)
 	{
 		UE_LOG(LogTemp, Warning,
 			TEXT("[GameRebellion] TrackJson called before SDK init completed -- event will be dropped."));
 	}
-	return FGameRebellionNativeLibrary::TrackJson(GR_STR(EventName), GR_STR(JsonPayload));
+	return FinishTrack(*EventName, GR_CAPTURE_FIELDS({ TEXT("Json"), JsonPayload }),
+		FGameRebellionNativeLibrary::TrackJson(GR_STR(EventName), GR_STR(JsonPayload)));
 }
 
 int32 UGameRebellionSubsystem::TrackLog(const FString& Type, const FString& Category,
 	const FString& Message, const FString& Description)
 {
-	if (!FGameRebellionNativeLibrary::TrackLog) return GR_ERR_INVALID_STATE;
-	return FGameRebellionNativeLibrary::TrackLog(
+	TArray<TPair<FString, FString>> Fields = GR_CAPTURE_FIELDS({ TEXT("Type"), Type }, { TEXT("Category"), Category }, { TEXT("Message"), Message }, { TEXT("Description"), Description });
+	if (!FGameRebellionNativeLibrary::TrackLog) return FinishTrack(TEXT("Log"), MoveTemp(Fields), GR_ERR_INVALID_STATE);
+	return FinishTrack(TEXT("Log"), MoveTemp(Fields), FGameRebellionNativeLibrary::TrackLog(
 		GR_STR(Type), GR_STR(Category), GR_STR(Message), GR_STR(Description),
 		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-		std::nan(""), nullptr, -1);
+		std::nan(""), nullptr, -1));
 }
 
 int32 UGameRebellionSubsystem::TrackProgression(const FString& Type, const FString& Status,
 	const FString& Progression01, const FString& Progression02, const FString& Progression03)
 {
-	if (!FGameRebellionNativeLibrary::TrackProgression) return GR_ERR_INVALID_STATE;
-	return FGameRebellionNativeLibrary::TrackProgression(
+	TArray<TPair<FString, FString>> Fields = GR_CAPTURE_FIELDS({ TEXT("Type"), Type }, { TEXT("Status"), Status },
+		{ TEXT("Progression01"), Progression01 }, { TEXT("Progression02"), Progression02 }, { TEXT("Progression03"), Progression03 });
+	if (!FGameRebellionNativeLibrary::TrackProgression) return FinishTrack(TEXT("Progression"), MoveTemp(Fields), GR_ERR_INVALID_STATE);
+	return FinishTrack(TEXT("Progression"), MoveTemp(Fields), FGameRebellionNativeLibrary::TrackProgression(
 		GR_STR(Type), GR_STR(Status),
 		GR_STR(Progression01), GR_STR(Progression02), GR_STR(Progression03),
 		nullptr,
 		std::nan(""), std::nan(""), std::nan(""), std::nan(""),
 		std::nan(""), std::nan(""), std::nan(""), std::nan(""), std::nan(""),
 		-1, std::nan(""), std::nan(""), std::nan(""), std::nan(""), std::nan(""),
-		nullptr, std::nan(""), -1);
+		nullptr, std::nan(""), -1));
 }
 
 int32 UGameRebellionSubsystem::TrackLevelUp(double Level)
 {
-	if (!FGameRebellionNativeLibrary::TrackLevelUp) return GR_ERR_INVALID_STATE;
-	return FGameRebellionNativeLibrary::TrackLevelUp(Level);
+	TArray<TPair<FString, FString>> Fields = GR_CAPTURE_FIELDS({ TEXT("Level"), FString::SanitizeFloat(Level, 0) });
+	if (!FGameRebellionNativeLibrary::TrackLevelUp) return FinishTrack(TEXT("LevelUp"), MoveTemp(Fields), GR_ERR_INVALID_STATE);
+	return FinishTrack(TEXT("LevelUp"), MoveTemp(Fields), FGameRebellionNativeLibrary::TrackLevelUp(Level));
 }
 
 int32 UGameRebellionSubsystem::TrackAchievement(const FString& Id)
 {
-	if (!FGameRebellionNativeLibrary::TrackAchievement) return GR_ERR_INVALID_STATE;
-	return FGameRebellionNativeLibrary::TrackAchievement(GR_STR(Id));
+	TArray<TPair<FString, FString>> Fields = GR_CAPTURE_FIELDS({ TEXT("Id"), Id });
+	if (!FGameRebellionNativeLibrary::TrackAchievement) return FinishTrack(TEXT("Achievement"), MoveTemp(Fields), GR_ERR_INVALID_STATE);
+	return FinishTrack(TEXT("Achievement"), MoveTemp(Fields), FGameRebellionNativeLibrary::TrackAchievement(GR_STR(Id)));
 }
 
 int32 UGameRebellionSubsystem::TrackTransaction(double Amount, const FString& Currency,
 	const FString& Type, const FString& Description)
 {
-	if (!FGameRebellionNativeLibrary::TrackTransaction) return GR_ERR_INVALID_STATE;
-	return FGameRebellionNativeLibrary::TrackTransaction(
+	TArray<TPair<FString, FString>> Fields = GR_CAPTURE_FIELDS({ TEXT("Amount"), FString::SanitizeFloat(Amount) }, { TEXT("Currency"), Currency }, { TEXT("Type"), Type }, { TEXT("Description"), Description });
+	if (!FGameRebellionNativeLibrary::TrackTransaction) return FinishTrack(TEXT("Transaction"), MoveTemp(Fields), GR_ERR_INVALID_STATE);
+	return FinishTrack(TEXT("Transaction"), MoveTemp(Fields), FGameRebellionNativeLibrary::TrackTransaction(
 		Amount, GR_STR(Currency), GR_STR(Type), GR_STR(Description),
-		nullptr, std::nan(""), nullptr, nullptr, nullptr);
+		nullptr, std::nan(""), nullptr, nullptr, nullptr));
+}
+
+#if WITH_EDITOR
+namespace
+{
+	/** The PIE instance a game instance plays in: 0 for the first, higher with several players. */
+	int32 PieInstanceOf(const UGameInstance* GameInstance)
+	{
+		const FWorldContext* Context = GameInstance ? GameInstance->GetWorldContext() : nullptr;
+		return Context ? Context->PIEInstance : -1;
+	}
+}
+#endif
+
+void UGameRebellionSubsystem::RecordSdkEvent(const TCHAR* Name, TArray<TPair<FString, FString>>&& Fields, int32 Result, const TCHAR* Problem) const
+{
+#if WITH_EDITOR
+	FGrCapturedEvent Event;
+	Event.Name = Name;
+	Event.bFromSdk = true;
+	Event.Result = Result;
+	for (TPair<FString, FString>& Field : Fields)
+	{
+		if (!Field.Value.IsEmpty())
+		{
+			Event.Fields.Add(MoveTemp(Field));
+		}
+	}
+	Event.PieInstance = PieInstanceOf(GetGameInstance());
+	Event.Problem = Problem ? FString(Problem)
+		: Result != GR_OK ? FString::Printf(TEXT("The SDK returned code %d."), Result)
+		: FString();
+	FGrEditorEventCapture::Record(MoveTemp(Event));
+#endif
+}
+
+int32 UGameRebellionSubsystem::FinishTrack(const TCHAR* Name, TArray<TPair<FString, FString>>&& Fields, int32 Result) const
+{
+#if WITH_EDITOR
+	FGrCapturedEvent Event;
+	Event.Name = Name;
+	Event.Result = Result;
+	for (TPair<FString, FString>& Field : Fields)
+	{
+		if (!Field.Value.IsEmpty())
+		{
+			Event.Fields.Add(MoveTemp(Field));
+		}
+	}
+
+	Event.PieInstance = PieInstanceOf(GetGameInstance());
+
+	if (!bInitialized)
+	{
+		Event.Problem = TEXT("Dropped: the SDK isn't initialized (no API key, Auto Initialize off, or InitSDK() not called yet).");
+	}
+	else if (Result != GR_OK)
+	{
+		const TCHAR* Meaning = Result == GR_ERR_INVALID_ARGS ? TEXT("invalid arguments")
+			: Result == GR_ERR_INVALID_STATE ? TEXT("the SDK isn't ready")
+			: TEXT("an SDK error");
+		Event.Problem = FString::Printf(TEXT("The SDK rejected it (code %d: %s)."), Result, Meaning);
+	}
+	else if (LastConsent == EGrConsent::Denied)
+	{
+		Event.Note = TEXT("Not sent: the player declined consent (SetConsentState Denied).");
+	}
+	else if (LastConsent == EGrConsent::Unknown && GetDefault<UGameRebellionSettings>()->bRequireConsent)
+	{
+		Event.Note = TEXT("Held until the player grants consent (Require Consent is on).");
+	}
+
+	FGrEditorEventCapture::Record(MoveTemp(Event));
+#endif
+	return Result;
 }
 
 int32 UGameRebellionSubsystem::RecordFrame(double Fps)

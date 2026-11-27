@@ -6,6 +6,34 @@ The plugin carries its own version number and its own release tag
 (`unreal-vX.Y.Z`), so it can move independently of the core SDK. Each entry
 records the core version the release was built against.
 
+## 1.1.0
+
+Built against GameRebellion core 1.1.0.
+
+### Added
+
+- **GameRebellion editor window** (**Window → GameRebellion**), in a new
+  Editor-only module, `GameRebellionEditor` (Win64, Mac, Linux; never packaged
+  into a game):
+  - **Game**: sign in with your GameRebellion account, connect the project to
+    one of your games, and set up the SDK's settings from it.
+  - **Live events**: every `Track…` call made in Play In Editor, with its
+    arguments and the SDK's answer, plus the SDK's own `session_start`,
+    `session_stop` and consent events.
+  - **MCP**: connects an AI coding agent to the open editor. One click
+    registers it with Claude Code; for Cursor, Gemini CLI or Codex the tab gives
+    the config to paste.
+- **Editor tools for AI agents** (MCP): `unreal_status`,
+  `unreal_get_sdk_reference` and `unreal_compile`, served by the bundled
+  `gr-editor-mcp` relay (`Resources/McpRelay/`, for macOS, Windows x64 and
+  Linux x64). The relay only talks to the editor on 127.0.0.1.
+
+### Changed
+
+- Native core 1.1.0 on every platform. When the server rejects an event
+  (HTTP 422), the log now shows the server's validation messages at Warning
+  level, without verbose logging turned on.
+
 ## 1.0.0
 
 First public release of the Unreal Engine plugin. Built against GameRebellion

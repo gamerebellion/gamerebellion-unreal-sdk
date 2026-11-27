@@ -78,6 +78,16 @@ public:
 	int32 RecordMemory(double MemoryMB);
 
 private:
+	/**
+	 * Every Track call ends here. In the editor it reports the call, its arguments and the
+	 * SDK's answer to the GameRebellion window's Live events tab (FGrEditorEventCapture);
+	 * in any other build it only returns Result.
+	 */
+	int32 FinishTrack(const TCHAR* Name, TArray<TPair<FString, FString>>&& Fields, int32 Result) const;
+
+	/** Editor only, like FinishTrack: reports the SDK's own session_start, session_stop and consent. */
+	void RecordSdkEvent(const TCHAR* Name, TArray<TPair<FString, FString>>&& Fields, int32 Result, const TCHAR* Problem = nullptr) const;
+
 	void BindLifecycleDelegates();
 	void UnbindLifecycleDelegates();
 	void SendDeviceInfo();

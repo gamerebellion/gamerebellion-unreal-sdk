@@ -1,0 +1,22 @@
+{
+  "serverName": "gamerebellion-unreal",
+  "title": "GameRebellion for Unreal",
+  "instructions": "Tools for the Unreal project open in the Unreal Editor, provided by the GameRebellion plugin. Call unreal_status first to see the engine and plugin versions, the SDK settings, the connected game and how this project compiles. Use unreal_get_sdk_reference for exact GameRebellion signatures (UGameRebellionSubsystem and UGameRebellionBPLibrary) instead of guessing them. After editing C++ files, call unreal_compile and fix every error it reports before moving on. You can't edit Blueprints: for a call that belongs in a Blueprint, give the developer numbered steps (which Blueprint, which event, after which node, which GameRebellion node and pin values). If unreal_status names a source control provider such as Perforce, check files out before editing them.",
+  "tools": [
+    {
+      "name": "unreal_status",
+      "description": "Where this Unreal project stands with GameRebellion: engine and plugin versions, whether the project has C++ modules or is Blueprint only, the SDK settings in Config/DefaultGame.ini (environment, whether a key is set, Auto Initialize, consent), the signed-in developer and connected game, the source control provider, how unreal_compile builds here (Live Coding or Hot Reload), whether a compile or Play In Editor is running, and the last compile result.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "unreal_get_sdk_reference",
+      "description": "The public API of the GameRebellion plugin installed in this project, read by reflection from the plugin itself: every UGameRebellionSubsystem and UGameRebellionBPLibrary function with its parameters, types and defaults, the SDK's enums and settings, and how to reach the subsystem from C++ (including the Build.cs dependency). Use it for exact signatures.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    },
+    {
+      "name": "unreal_compile",
+      "description": "Compiles the project's C++ the way the editor's Compile button does (Live Coding where it's enabled, otherwise Hot Reload), waits for it, and returns the errors and warnings, GameRebellion-related ones first. Call it after editing C++ files. It can take a minute or more. Reflection changes (a new UCLASS, UPROPERTY or UFUNCTION) may need an editor restart; the result says so. Writes no project files beyond the build output.",
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  ]
+}
